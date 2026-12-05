@@ -237,19 +237,19 @@ const isClusterFilterActive = computed(() => {
 })
 
 const handleAnnotationChange = (value) => {
-	umami.track('annotation-select', {
-		selected: value,
-		page: route.path,
-	})
+	// umami.track('annotation-select', {
+	// 	selected: value,
+	// 	page: route.path,
+	// })
 }
 
 const FilterCluster = (index) => {
 	const currentState = clusterOptions.value[index]?.active
 	if (!currentState) {
-		umami.track('caf-select', {
-			page: route.path,
-			selected: clusterOptions.value[index].name,
-		})
+		// umami.track('caf-select', {
+		// 	page: route.path,
+		// 	selected: clusterOptions.value[index].name,
+		// })
 	}
 
 	// Toggle the selected cluster's active state and deactivate others
@@ -277,10 +277,10 @@ const FilterCluster = (index) => {
 }
 
 const getSpatialInfo = async () => {
-	umami.track('spatial-image-select', {
-		page: route.path,
-		image: imageOptions.value.find((d) => d.image === selectedImageOption.value).name,
-	})
+	// umami.track('spatial-image-select', {
+	// 	page: route.path,
+	// 	image: imageOptions.value.find((d) => d.image === selectedImageOption.value).name,
+	// })
 	getSpatialExpression()
 	getImagePosition()
 }

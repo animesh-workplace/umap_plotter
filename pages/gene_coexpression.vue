@@ -311,9 +311,14 @@ const handleSearchGene1 = async (changeValue) => {
 
 const handleUpdateGraph1 = async () => {
 	nextTick(() => {
+		// geneExpression is now an array aligned to the graph's active embedding.
 		const gene1Data = graph1.value.geneExpression
-		if (gene1Data && typeof gene1Data === 'object') {
-			maxGene1Expression.value = Math.ceil(Math.max(...Object.values(gene1Data)))
+		if (Array.isArray(gene1Data) && gene1Data.length) {
+			let max = -Infinity
+			for (let i = 0; i < gene1Data.length; i++) {
+				if (gene1Data[i] > max) max = gene1Data[i]
+			}
+			maxGene1Expression.value = Math.ceil(max)
 		}
 	})
 }
@@ -332,39 +337,35 @@ const handleSearchGene2 = async (changeValue) => {
 
 const handleUpdateGraph2 = async () => {
 	nextTick(() => {
+		// geneExpression is now an array aligned to the graph's active embedding.
 		const gene2Data = graph2.value.geneExpression
-		if (gene2Data && typeof gene2Data === 'object') {
-			maxGene2Expression.value = Math.ceil(Math.max(...Object.values(gene2Data)))
+		if (Array.isArray(gene2Data) && gene2Data.length) {
+			let max = -Infinity
+			for (let i = 0; i < gene2Data.length; i++) {
+				if (gene2Data[i] > max) max = gene2Data[i]
+			}
+			maxGene2Expression.value = Math.ceil(max)
 		}
 	})
 }
 
 const updateGraph3Colors = () => {
-	let gene1Embedding, gene2Embedding
 	const colorGrid = heatmap.value.colorGrid
 	const gene1Data = graph1.value.geneExpression
 	const gene2Data = graph2.value.geneExpression
 
-	if (!activate3DMode.value && selectedVisualizationType.value == 'UMAP') {
-		gene1Embedding = graph1.value.umap2DEmbedding
-		gene2Embedding = graph2.value.umap2DEmbedding
-	} else if (activate3DMode.value && selectedVisualizationType.value == 'UMAP') {
-		gene1Embedding = graph1.value.umap3DEmbedding
-		gene2Embedding = graph2.value.umap3DEmbedding
-	} else if (!activate3DMode.value && selectedVisualizationType.value == 't-SNE') {
-		gene1Embedding = graph1.value.tsne2DEmbedding
-		gene2Embedding = graph2.value.tsne2DEmbedding
-	} else if (activate3DMode.value && selectedVisualizationType.value == 't-SNE') {
-		gene1Embedding = graph1.value.tsne3DEmbedding
-		gene2Embedding = graph2.value.tsne3DEmbedding
-	}
+	// All three graphs follow the page's plot-type/3D switches, so their active
+	// rows are the same embedding - one shared download instead of twelve.
+	const gene1Embedding = graph1.value.activeRows
+	const gene2Embedding = graph2.value.activeRows
+	const exprIdx = activate3DMode.value ? 6 : 5
 
-	if (gene1Data && gene2Data && colorGrid) {
+	if (gene1Data && gene2Data && colorGrid && gene1Embedding && gene2Embedding) {
 		const colors = []
 		const selectedCells = heatmapStore.selectedCells
 		for (let i = 0; i < gene1Embedding.length; i++) {
-			const x = Math.round(gene1Embedding[i][activate3DMode.value ? 6 : 5])
-			const y = Math.round(gene2Embedding[i][activate3DMode.value ? 6 : 5])
+			const x = Math.round(gene1Embedding[i][exprIdx])
+			const y = Math.round(gene2Embedding[i][exprIdx])
 			const cellKey = `${x + 1},${y + 1}`
 
 			if (selectedCells.size > 0 && !selectedCells.has(cellKey)) {

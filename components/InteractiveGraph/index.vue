@@ -36,20 +36,17 @@
 			ref="viewer"
 			:isLoading="isLoading"
 			:colorScheme="colorScheme"
-			:activate3DMode="activate3DMode"
-			:umap2DEmbedding="umap2DEmbedding"
-			:umap3DEmbedding="umap3DEmbedding"
-			:tsne2DEmbedding="tsne2DEmbedding"
-			:tsne3DEmbedding="tsne3DEmbedding"
-			:selectedColorOption="selectedColorOption"
-			:selectedVisualizationType="selectedVisualizationType"
+			:dim="dim"
+			:scatterData="displayRows"
+			:dataVersion="dataVersion"
+			:colorBy="selectedColorOption"
 		/>
 	</div>
 </template>
 
 <script setup>
-import { map } from 'lodash-es'
 import { useGeneAPI } from '@/api/geneAPI'
+import { useEmbeddingsStore } from '@/stores/embeddings'
 
 const props = defineProps({
 	noFilter: { type: Boolean, default: false },
@@ -57,21 +54,41 @@ const props = defineProps({
 	colorScheme: { type: String, default: '#5470c6' },
 })
 
-// Refs for UI controls
+const emit = defineEmits(['gene-fetched'])
+
+// UI controls
 const activate3DMode = ref(false)
 const selectedColorOption = ref()
 const selectedFilterOption = ref()
 const selectedVisualizationType = ref('UMAP')
 
-// Gene search
+// Which embedding is active: umap|tsne x 2|3
+const kind = computed(() => (selectedVisualizationType.value === 'UMAP' ? 'umap' : 'tsne'))
+const dim = computed(() => (activate3DMode.value ? 3 : 2))
+
+// Gene / lineage selection
 const selectedGene = ref(null)
-const geneExpression = ref(null)
+const activeLineage = ref(null)
+const geneExpression = ref([])
 
-// Loading state
+// Loading + update signalling. Big row arrays live in shallowRefs (plain arrays,
+// no per-row Vue proxies); after in-place edits we bump dataVersion so the plot
+// refreshes without deep-watching ~100k rows.
 const isLoading = ref(true)
+const dataVersion = ref(0)
 
-// Data for filters
-const clusters = ref([])
+// Filter options
+const clusters = ref([
+	{ name: 'CAF-1', index: 0, active: true, pill_name: 'quiCAF' },
+	{ name: 'CAF-2', index: 1, active: true, pill_name: 'apCAF' },
+	{ name: 'CAF-3', index: 2, active: true, pill_name: 'actCAF' },
+	{ name: 'CAF-4', index: 3, active: true, pill_name: 'periCAF' },
+	{ name: 'CAF-5', index: 4, active: true, pill_name: 'meCAF' },
+	{ name: 'CAF-6', index: 5, active: true, pill_name: 'vsmCAF' },
+	{ name: 'CAF-7', index: 6, active: true, pill_name: 'infCAF' },
+	{ name: 'CAF-8', index: 7, active: true, pill_name: 'msCAF' },
+	{ name: 'CAF-9', index: 8, active: true, pill_name: 'pCAF' },
+])
 const cellTypes = ref([])
 const lineageTypes = ref([
 	{ name: 'Lineage 1', index: 0, active: false },
@@ -80,20 +97,14 @@ const lineageTypes = ref([
 	{ name: 'Lineage 4', index: 3, active: false },
 ])
 
-// Graph components references
 const viewer = ref(null)
+const store = useEmbeddingsStore()
 
-// Data for visualizations
-const umap2DEmbedding = ref([])
-const umap3DEmbedding = ref([])
-const tsne2DEmbedding = ref([])
-const tsne3DEmbedding = ref([])
-
-// Original data (for filtering operations)
-const originalUmap2DEmbedding = ref([])
-const originalUmap3DEmbedding = ref([])
-const originalTsne2DEmbedding = ref([])
-const originalTsne3DEmbedding = ref([])
+// Row arrays for the active embedding. activeRows holds every cell; displayRows
+// is the filtered view (or the same array when no filter is applied). Rows are
+// shared references, so writing expression in place updates both.
+const activeRows = shallowRef([])
+const displayRows = shallowRef([])
 
 watch(selectedColorOption, (newVal) => {
 	if (newVal !== 'Gene') {
@@ -102,50 +113,105 @@ watch(selectedColorOption, (newVal) => {
 	}
 })
 
-// Handle visualization type change
-const handleVisualizationChange = (value) => {
-	isLoading.value = true
-	if (value === 't-SNE' && (tsne2DEmbedding.value.length === 0 || tsne3DEmbedding.value.length === 0)) {
-		// Load t-SNE data if it hasn't been loaded yet
-		setTimeout(async () => {
-			await loadTSNEData()
-		}, 50)
-	} else {
-		isLoading.value = false
+// ---- data loading -------------------------------------------------------
+
+// Re-apply the selected gene/lineage to the active embedding. The values are
+// aligned per (kind, dim), so after switching views we refetch - a cache hit in
+// the shared store, not a network call.
+const reapplyAnnotation = async () => {
+	if (selectedGene.value) {
+		const values = await store.getExpressionVector(selectedGene.value, kind.value, dim.value)
+		geneExpression.value = values
+		writeExpression(values)
+	} else if (activeLineage.value) {
+		const values = await store.getLineageVector(activeLineage.value, kind.value, dim.value)
+		geneExpression.value = values
+		writeExpression(values)
 	}
 }
 
-// Select Lineage using the existing gene expression logic to add the expression values
-const SelectLineage = async (index) => {
-	const { getLineageExpression } = useGeneAPI()
+const loadActiveEmbedding = async () => {
+	isLoading.value = true
 	try {
-		isLoading.value = true
-		map(lineageTypes.value, (lineage) => (lineage.active = false))
-		lineageTypes.value[index].active = true
-		const lineage = lineageTypes.value[index].name
-		geneExpression.value = (await getLineageExpression(lineage)) || []
-
-		// Update both UMAP and t-SNE with expression values
-		updateEmbeddingsWithExpression()
+		const entry = await store.fetchEmbedding(kind.value, dim.value)
+		activeRows.value = entry.rows
+		if (cellTypes.value.length === 0) {
+			cellTypes.value = entry.cellTypes.map((name, index) => ({ name, index, active: true }))
+		}
+		await reapplyAnnotation()
+		applyCurrentFilter()
+		dataVersion.value++
 	} catch (err) {
-		console.error('Error fetching gene expression:', err)
-		geneExpression.value = []
+		console.error('Error loading embedding:', err)
+		activeRows.value = []
+		displayRows.value = []
 	} finally {
 		isLoading.value = false
-		emit('gene-fetched')
 	}
 }
 
-// Get gene expression data and update visualizations
+// Fast path when the embedding is already in the shared store (e.g. another
+// graph on the page loaded it): no network, just re-point the arrays.
+// isLoading MUST still be cleared here - a freshly mounted graph starts with
+// isLoading=true, and on client-side navigation this cached path is the only
+// code that runs, so forgetting to clear it would leave the skeleton up forever.
+const ensureActiveEmbedding = async () => {
+	if (store.hasEmbedding(kind.value, dim.value)) {
+		isLoading.value = true
+		try {
+			const entry = store.getEmbeddingIfCached(kind.value, dim.value)
+			activeRows.value = entry.rows
+			if (cellTypes.value.length === 0) {
+				cellTypes.value = entry.cellTypes.map((name, index) => ({ name, index, active: true }))
+			}
+			await reapplyAnnotation()
+			applyCurrentFilter()
+			dataVersion.value++
+		} catch (err) {
+			console.error('Error loading embedding:', err)
+			activeRows.value = []
+			displayRows.value = []
+		} finally {
+			isLoading.value = false
+		}
+	} else {
+		await loadActiveEmbedding()
+	}
+}
+
+// Load lazily: only the visible embedding is fetched (UMAP 2D on mount; t-SNE
+// and the 3D views on first switch).
+watch([kind, dim], () => {
+	ensureActiveEmbedding()
+})
+
+onMounted(() => {
+	ensureActiveEmbedding()
+})
+
+// ---- expression / lineage ------------------------------------------------
+
+// Write the aligned expression vector into the rows' expression slot. No
+// cell_id dict lookups, no array rebuilds - one tight loop over plain arrays.
+const writeExpression = (values) => {
+	const rows = activeRows.value
+	if (!rows.length) return
+	const idx = store.exprIndexFor(dim.value)
+	for (let i = 0; i < rows.length; i++) {
+		rows[i][idx] = values[i] !== undefined ? values[i] : 0
+	}
+}
+
 const searchGeneExpression = async (gene) => {
-	const { getSingleGeneExpression } = useGeneAPI()
 	try {
 		isLoading.value = true
 		selectedGene.value = gene
-		geneExpression.value = (await getSingleGeneExpression(gene)) || []
-
-		// Update both UMAP and t-SNE with expression values
-		updateEmbeddingsWithExpression()
+		activeLineage.value = null
+		lineageTypes.value.forEach((item) => (item.active = false))
+		const values = await store.getExpressionVector(gene, kind.value, dim.value)
+		geneExpression.value = values
+		writeExpression(values)
+		dataVersion.value++
 	} catch (err) {
 		console.error('Error fetching gene expression:', err)
 		geneExpression.value = []
@@ -155,378 +221,104 @@ const searchGeneExpression = async (gene) => {
 	}
 }
 
-// Clear gene selection and reset expression values
+const SelectLineage = async (index) => {
+	try {
+		isLoading.value = true
+		lineageTypes.value.forEach((item) => (item.active = false))
+		lineageTypes.value[index].active = true
+		activeLineage.value = lineageTypes.value[index].name
+		selectedGene.value = null
+		const values = await store.getLineageVector(activeLineage.value, kind.value, dim.value)
+		geneExpression.value = values
+		writeExpression(values)
+		dataVersion.value++
+	} catch (err) {
+		console.error('Error fetching lineage expression:', err)
+		geneExpression.value = []
+	} finally {
+		isLoading.value = false
+		emit('gene-fetched')
+	}
+}
+
 const clearGeneSelection = () => {
 	selectedGene.value = null
-	geneExpression.value = null
+	activeLineage.value = null
+	geneExpression.value = []
+	lineageTypes.value.forEach((item) => (item.active = false))
 
-	// Reset expression values to 0 for UMAP data
-	originalUmap2DEmbedding.value = originalUmap2DEmbedding.value.map(([x, y, cellID, source, cluster, _]) => {
-		return [x, y, cellID, source, cluster, 0]
-	})
-	originalUmap3DEmbedding.value = originalUmap3DEmbedding.value.map(([x, y, z, cellID, source, cluster, _]) => {
-		return [x, y, z, cellID, source, cluster, 0]
-	})
-
-	// Reset expression values to 0 for t-SNE data
-	originalTsne2DEmbedding.value = originalTsne2DEmbedding.value.map(([x, y, cellID, source, cluster, _]) => {
-		return [x, y, cellID, source, cluster, 0]
-	})
-	originalTsne3DEmbedding.value = originalTsne3DEmbedding.value.map(([x, y, z, cellID, source, cluster, _]) => {
-		return [x, y, z, cellID, source, cluster, 0]
-	})
-
-	// Apply filters if any are selected
-	if (selectedFilterOption.value) {
-		if (selectedFilterOption.value === 'Source') {
-			applyFilters(cellTypes)
-		} else if (selectedFilterOption.value === 'Cluster') {
-			applyFilters(clusters)
-		}
-	} else {
-		// Reset to original data with expression values set to 0
-		umap2DEmbedding.value = [...originalUmap2DEmbedding.value]
-		umap3DEmbedding.value = [...originalUmap3DEmbedding.value]
-		tsne2DEmbedding.value = [...originalTsne2DEmbedding.value]
-		tsne3DEmbedding.value = [...originalTsne3DEmbedding.value]
+	const rows = activeRows.value
+	if (rows.length) {
+		const idx = store.exprIndexFor(dim.value)
+		for (let i = 0; i < rows.length; i++) rows[i][idx] = 0
 	}
+	dataVersion.value++
 }
 
-// Update all embeddings with gene expression data
-const updateEmbeddingsWithExpression = () => {
-	// Update UMAP 2D embedding with expression values
-	originalUmap2DEmbedding.value = originalUmap2DEmbedding.value.map(([x, y, cellID, source, cluster, _]) => {
-		const expressionValue = geneExpression.value[cellID] !== undefined ? geneExpression.value[cellID] : 0
-		return [x, y, cellID, source, cluster, expressionValue]
-	})
+// ---- filtering -----------------------------------------------------------
 
-	// Update UMAP 3D embedding with expression values
-	originalUmap3DEmbedding.value = originalUmap3DEmbedding.value.map(([x, y, z, cellID, source, cluster, _]) => {
-		const expressionValue = geneExpression.value[cellID] !== undefined ? geneExpression.value[cellID] : 0
-		return [x, y, z, cellID, source, cluster, expressionValue]
-	})
-
-	// Update t-SNE 2D embedding with expression values
-	originalTsne2DEmbedding.value = originalTsne2DEmbedding.value.map(([x, y, cellID, source, cluster, _]) => {
-		const expressionValue = geneExpression.value[cellID] !== undefined ? geneExpression.value[cellID] : 0
-		return [x, y, cellID, source, cluster, expressionValue]
-	})
-
-	// Update t-SNE 3D embedding with expression values
-	originalTsne3DEmbedding.value = originalTsne3DEmbedding.value.map(([x, y, z, cellID, source, cluster, _]) => {
-		const expressionValue = geneExpression.value[cellID] !== undefined ? geneExpression.value[cellID] : 0
-		return [x, y, z, cellID, source, cluster, expressionValue]
-	})
-
-	// Apply filters if any are selected
-	if (selectedFilterOption.value === 'Source') {
-		applyFilters(cellTypes)
-	} else if (selectedFilterOption.value === 'Cluster') {
-		applyFilters(clusters)
-	} else {
-		// Use complete data with updated expression values
-		umap2DEmbedding.value = [...originalUmap2DEmbedding.value]
-		umap3DEmbedding.value = [...originalUmap3DEmbedding.value]
-		tsne2DEmbedding.value = [...originalTsne2DEmbedding.value]
-		tsne3DEmbedding.value = [...originalTsne3DEmbedding.value]
-	}
+const activeFilterNames = () => {
+	const filters = selectedFilterOption.value === 'Source' ? cellTypes.value : clusters.value
+	return filters.filter((item) => item.active).map((item) => item.name)
 }
 
-// Load UMAP 2D embedding data
-const loadUMAP2D = async () => {
-	const { get2DUmapEmbedding } = useGeneAPI()
-	isLoading.value = true
-	try {
-		const response = await get2DUmapEmbedding()
-		if (!response || !Array.isArray(response) || response.length === 0) {
-			console.warn('API returned empty or invalid UMAP 2D data:', response)
-			umap2DEmbedding.value = []
-			return
-		}
-
-		// Data structure: [X, Y, Cell_ID, source, cluster_id, expression]
-		umap2DEmbedding.value = response.map((item) => {
-			return [
-				Number(item.x) || 0,
-				Number(item.y) || 0,
-				item.cell_id,
-				item.cell_id.split('_')[0],
-				item.cluster,
-				0,
-			]
-		})
-		originalUmap2DEmbedding.value = [...umap2DEmbedding.value]
-	} catch (err) {
-		console.error('Error fetching UMAP 2D embedding:', err)
-		umap2DEmbedding.value = []
-		originalUmap2DEmbedding.value = []
-	} finally {
-		isLoading.value = false
+const applyCurrentFilter = () => {
+	if (!selectedFilterOption.value) {
+		displayRows.value = activeRows.value
+		return
 	}
+	// Row index of the attribute being filtered on:
+	//   2D: source=3, cluster=4   3D: source=4, cluster=5
+	const attrIdx =
+		selectedFilterOption.value === 'Source' ? (dim.value === 3 ? 4 : 3) : dim.value === 3 ? 5 : 4
+	const active = activeFilterNames()
+	displayRows.value = activeRows.value.filter((point) => active.includes(point[attrIdx]))
 }
 
-// Load UMAP 3D embedding data
-const loadUMAP3D = async () => {
-	const { get3DUmapEmbedding } = useGeneAPI()
-	isLoading.value = true
-	try {
-		const response = await get3DUmapEmbedding()
-		if (!response || !Array.isArray(response) || response.length === 0) {
-			console.warn('API returned empty or invalid UMAP 3D data:', response)
-			umap3DEmbedding.value = []
-			return
-		}
-
-		// Data structure: [X, Y, Z, Cell_ID, source, cluster_id, expression]
-		umap3DEmbedding.value = response.map((item) => {
-			return [
-				Number(item.x) || 0,
-				Number(item.y) || 0,
-				Number(item.z) || 0,
-				item.cell_id,
-				item.cell_id.split('_')[0],
-				item.cluster,
-				0,
-			]
-		})
-		originalUmap3DEmbedding.value = [...umap3DEmbedding.value]
-	} catch (err) {
-		console.error('Error fetching UMAP 3D embedding:', err)
-		umap3DEmbedding.value = []
-		originalUmap3DEmbedding.value = []
-	} finally {
-		isLoading.value = false
-	}
-}
-
-// Load t-SNE 2D embedding data
-const loadTSNE2D = async () => {
-	const { get2DTsneEmbedding } = useGeneAPI()
-	isLoading.value = true
-	try {
-		const response = await get2DTsneEmbedding()
-		if (!response || !Array.isArray(response) || response.length === 0) {
-			console.warn('API returned empty or invalid t-SNE 2D data:', response)
-			tsne2DEmbedding.value = []
-			return
-		}
-
-		// Data structure is same as UMAP: [X, Y, Cell_ID, source, cluster_id, expression]
-		tsne2DEmbedding.value = response.map((item) => {
-			return [
-				Number(item.x) || 0,
-				Number(item.y) || 0,
-				item.cell_id,
-				item.cell_id.split('_')[0],
-				item.cluster,
-				0,
-			]
-		})
-		originalTsne2DEmbedding.value = [...tsne2DEmbedding.value]
-	} catch (err) {
-		console.error('Error fetching t-SNE 2D embedding:', err)
-		tsne2DEmbedding.value = []
-		originalTsne2DEmbedding.value = []
-	} finally {
-		isLoading.value = false
-	}
-}
-
-// Load t-SNE 3D embedding data
-const loadTSNE3D = async () => {
-	const { get3DTsneEmbedding } = useGeneAPI()
-	isLoading.value = true
-	try {
-		const response = await get3DTsneEmbedding()
-		if (!response || !Array.isArray(response) || response.length === 0) {
-			console.warn('API returned empty or invalid t-SNE 3D data:', response)
-			tsne3DEmbedding.value = []
-			return
-		}
-
-		// Data structure is same as UMAP: [X, Y, Z, Cell_ID, source, cluster_id, expression]
-		tsne3DEmbedding.value = response.map((item) => {
-			return [
-				Number(item.x) || 0,
-				Number(item.y) || 0,
-				Number(item.z) || 0,
-				item.cell_id,
-				item.cell_id.split('_')[0],
-				item.cluster,
-				0,
-			]
-		})
-		originalTsne3DEmbedding.value = [...tsne3DEmbedding.value]
-	} catch (err) {
-		console.error('Error fetching t-SNE 3D embedding:', err)
-		tsne3DEmbedding.value = []
-		originalTsne3DEmbedding.value = []
-	} finally {
-		isLoading.value = false
-	}
-}
-
-// Load both 2D and 3D t-SNE data
-const loadTSNEData = async () => {
-	isLoading.value = true
-	try {
-		await Promise.all([loadTSNE2D(), loadTSNE3D()])
-
-		// If gene expression data is already loaded, apply it to t-SNE data
-		if (geneExpression.value && selectedGene.value) {
-			updateEmbeddingsWithExpression()
-		}
-
-		// Apply current filters to the newly loaded data
-		if (selectedFilterOption.value) {
-			if (selectedFilterOption.value === 'Source') {
-				applyFilters(cellTypes)
-			} else if (selectedFilterOption.value === 'Cluster') {
-				applyFilters(clusters)
-			}
-		}
-	} catch (err) {
-		console.error('Error loading t-SNE data:', err)
-	} finally {
-		isLoading.value = false
-		// Update the appropriate graph based on the current mode
-		nextTick(() => {
-			if (activate3DMode.value && selectedVisualizationType.value === 't-SNE') {
-				viewer.value?.TSNE3DGraph?.updateChart()
-			} else if (!activate3DMode.value && selectedVisualizationType.value === 't-SNE') {
-				viewer.value?.TSNE2DGraph?.updateChart()
-			}
-		})
-	}
-}
-
-// Load cell types and clusters for filtering
-const loadFilterOptions = async () => {
-	const { get2DUmapCellType } = useGeneAPI()
-	const clusterNames = ['CAF-1', 'CAF-2', 'CAF-3', 'CAF-4', 'CAF-5', 'CAF-6', 'CAF-7', 'CAF-8', 'CAF-9']
-	const clusterNewNameMap = {
-		'CAF-1': 'quiCAF',
-		'CAF-2': 'apCAF',
-		'CAF-3': 'actCAF',
-		'CAF-4': 'periCAF',
-		'CAF-5': 'meCAF',
-		'CAF-6': 'vsmCAF',
-		'CAF-7': 'infCAF',
-		'CAF-8': 'msCAF',
-		'CAF-9': 'pCAF',
-	}
-
-	try {
-		const response = (await get2DUmapCellType()) || []
-
-		cellTypes.value = response.map((item, index) => ({
-			name: item,
-			index: index,
-			active: true,
-		}))
-
-		clusters.value = clusterNames.map((item, index) => ({
-			name: item,
-			index: index,
-			active: true,
-			pill_name: clusterNewNameMap[item],
-		}))
-	} catch (err) {
-		console.error('Error fetching cell type names:', err)
-		cellTypes.value = []
-		clusters.value = []
-	}
-}
-
-// Toggle cell type filter
 const FilterCellType = (index) => {
 	cellTypes.value[index].active = !cellTypes.value[index].active
-	applyFilters(cellTypes)
+	applyCurrentFilter()
+	dataVersion.value++
 }
 
-// Toggle cluster filter
 const FilterCluster = (index) => {
 	clusters.value[index].active = !clusters.value[index].active
-	applyFilters(clusters)
+	applyCurrentFilter()
+	dataVersion.value++
 }
 
-// Reset all filters
 const resetFilter = () => {
-	// Reset all active filters
 	cellTypes.value.forEach((item) => (item.active = true))
 	clusters.value.forEach((item) => (item.active = true))
-
-	// Reset to original data
-	umap2DEmbedding.value = [...originalUmap2DEmbedding.value]
-	umap3DEmbedding.value = [...originalUmap3DEmbedding.value]
-	tsne2DEmbedding.value = [...originalTsne2DEmbedding.value]
-	tsne3DEmbedding.value = [...originalTsne3DEmbedding.value]
+	displayRows.value = activeRows.value
+	dataVersion.value++
 }
 
-// Apply filters to both UMAP and t-SNE data
-const applyFilters = (appliedFilters) => {
-	const activeFilters = appliedFilters.value.filter((item) => item.active).map((item) => item.name)
-
-	// Filter UMAP 2D data
-	umap2DEmbedding.value = originalUmap2DEmbedding.value.filter((point) => {
-		const prefix = point[selectedFilterOption.value === 'Source' ? 3 : 4]
-		return activeFilters.includes(prefix)
-	})
-
-	// Filter UMAP 3D data
-	umap3DEmbedding.value = originalUmap3DEmbedding.value.filter((point) => {
-		const prefix = point[selectedFilterOption.value === 'Source' ? 4 : 5]
-		return activeFilters.includes(prefix)
-	})
-
-	// Filter t-SNE 2D data if available
-	if (originalTsne2DEmbedding.value.length > 0) {
-		tsne2DEmbedding.value = originalTsne2DEmbedding.value.filter((point) => {
-			const prefix = point[selectedFilterOption.value === 'Source' ? 3 : 4]
-			return activeFilters.includes(prefix)
-		})
-	}
-
-	// Filter t-SNE 3D data if available
-	if (originalTsne3DEmbedding.value.length > 0) {
-		tsne3DEmbedding.value = originalTsne3DEmbedding.value.filter((point) => {
-			const prefix = point[selectedFilterOption.value === 'Source' ? 4 : 5]
-			return activeFilters.includes(prefix)
-		})
-	}
+// Used by the co-expression page, which passes its own filter arrays.
+const applyExternalFilters = (appliedFilters) => {
+	const list = Array.isArray(appliedFilters) ? appliedFilters : appliedFilters.value
+	const attrIdx =
+		selectedFilterOption.value === 'Source' ? (dim.value === 3 ? 4 : 3) : dim.value === 3 ? 5 : 4
+	const active = list.filter((item) => item.active).map((item) => item.name)
+	displayRows.value = activeRows.value.filter((point) => active.includes(point[attrIdx]))
+	dataVersion.value++
 }
 
-onBeforeMount(() => {
-	nextTick(async () => {
-		try {
-			isLoading.value = true
+const setFilterBySource = (sources) => {
+	selectedFilterOption.value = 'Source'
+	applyExternalFilters(sources)
+}
 
-			// Initialize everything
-			await Promise.all([loadUMAP2D(), loadUMAP3D(), loadFilterOptions(), loadTSNEData()])
-		} catch (err) {
-			console.error('Error initializing component:', err)
-		} finally {
-			isLoading.value = false
+const setFilterByCluster = (clustersToFilter) => {
+	selectedFilterOption.value = 'Cluster'
+	applyExternalFilters(clustersToFilter)
+}
 
-			// Update the appropriate chart
-			nextTick(() => {
-				if (activate3DMode.value) {
-					if (selectedVisualizationType.value === 'UMAP') {
-						viewer.value?.UMAP3DGraph?.updateChart()
-					} else {
-						viewer.value?.TSNE3DGraph?.updateChart()
-					}
-				} else {
-					if (selectedVisualizationType.value === 'UMAP') {
-						viewer.value?.UMAP2DGraph?.updateChart()
-					} else {
-						viewer.value?.TSNE2DGraph?.updateChart()
-					}
-				}
-			})
-		}
-	})
-})
+// ---- toolbar handlers ----------------------------------------------------
+
+const handleVisualizationChange = (value) => {
+	selectedVisualizationType.value = value
+}
 
 const set3DMode = (mode) => {
 	activate3DMode.value = mode
@@ -534,24 +326,11 @@ const set3DMode = (mode) => {
 
 const setPlotType = (type) => {
 	selectedVisualizationType.value = type
-	handleVisualizationChange(type)
-}
-
-const setFilterBySource = (sources) => {
-	selectedFilterOption.value = 'Source'
-	applyFilters(sources)
-}
-
-const setFilterByCluster = (clustersToFilter) => {
-	selectedFilterOption.value = 'Cluster'
-	applyFilters(clustersToFilter)
 }
 
 const setGeneSearch = (gene) => {
 	searchGeneExpression(gene)
 }
-
-const emit = defineEmits(['gene-fetched'])
 
 defineExpose({
 	isLoading,
@@ -560,10 +339,9 @@ defineExpose({
 	resetFilter,
 	setGeneSearch,
 	geneExpression,
-	umap2DEmbedding,
-	tsne2DEmbedding,
-	umap3DEmbedding,
-	tsne3DEmbedding,
+	activeRows,
+	kind,
+	dim,
 	setFilterBySource,
 	setFilterByCluster,
 	clearGeneSelection,

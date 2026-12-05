@@ -1,0 +1,13 @@
+.git/
+node_modules/
+.nuxt/
+.output/
+.nitro/
+.cache/
+dist/
+.env
+.env.*
+snapshot.png
+git.saver
+logs/
+*.log

@@ -3,75 +3,46 @@
 		<Skeleton height="34rem" v-if="isLoading" />
 
 		<div v-else>
-			<!-- UMAP 3D -->
 			<PlotsUMAP3D
-				ref="UMAP3DGraph"
+				v-if="dim === 3"
+				ref="activeGraph"
 				:colorScheme="colorScheme"
-				:scatterData="umap3DEmbedding"
-				:colorBy="selectedColorOption"
-				v-if="activate3DMode && selectedVisualizationType === 'UMAP'"
+				:scatterData="scatterData"
+				:dataVersion="dataVersion"
+				:colorBy="colorBy"
 			/>
-			<!-- UMAP 2D -->
 			<PlotsUMAP2D
-				ref="UMAP2DGraph"
+				v-else
+				ref="activeGraph"
 				:colorScheme="colorScheme"
-				:scatterData="umap2DEmbedding"
-				:colorBy="selectedColorOption"
-				v-else-if="!activate3DMode && selectedVisualizationType === 'UMAP'"
-			/>
-			<!-- t-SNE 3D -->
-			<PlotsUMAP3D
-				ref="TSNE3DGraph"
-				:colorScheme="colorScheme"
-				:scatterData="tsne3DEmbedding"
-				:colorBy="selectedColorOption"
-				v-else-if="activate3DMode && selectedVisualizationType === 't-SNE'"
-			/>
-			<!-- t-SNE 2D -->
-			<PlotsUMAP2D
-				ref="TSNE2DGraph"
-				:colorScheme="colorScheme"
-				:scatterData="tsne2DEmbedding"
-				:colorBy="selectedColorOption"
-				v-else-if="!activate3DMode && selectedVisualizationType === 't-SNE'"
+				:scatterData="scatterData"
+				:dataVersion="dataVersion"
+				:colorBy="colorBy"
 			/>
 		</div>
 	</div>
 </template>
 
 <script setup>
+// Renders the active embedding (UMAP or t-SNE share the same plot components;
+// only the dimensionality differs). The parent passes exactly one row array -
+// the previously four per-view arrays are gone - plus a dataVersion counter
+// that the plots watch instead of deep-watching the data.
 const props = defineProps({
 	isLoading: { type: Boolean, default: true },
-	activate3DMode: { type: Boolean, default: false },
 	colorScheme: { type: String, default: '#5470c6' },
-	selectedColorOption: { type: String, default: null },
-	umap2DEmbedding: { type: Array, default: () => [] },
-	umap3DEmbedding: { type: Array, default: () => [] },
-	tsne2DEmbedding: { type: Array, default: () => [] },
-	tsne3DEmbedding: { type: Array, default: () => [] },
-	selectedVisualizationType: { type: String, default: 'UMAP' },
+	colorBy: { type: String, default: null },
+	dim: { type: Number, default: 2 },
+	scatterData: { type: Array, default: () => [] },
+	dataVersion: { type: Number, default: 0 },
 })
 
-const UMAP2DGraph = ref(null)
-const UMAP3DGraph = ref(null)
-const TSNE2DGraph = ref(null)
-const TSNE3DGraph = ref(null)
+const activeGraph = ref(null)
 
 defineExpose({
-	UMAP2DGraph,
-	UMAP3DGraph,
-	TSNE2DGraph,
-	TSNE3DGraph,
+	activeGraph,
 	updatePointColors: (colors) => {
-		if (props.activate3DMode && props.selectedVisualizationType === 'UMAP') {
-			UMAP3DGraph.value.updatePointColors(colors)
-		} else if (!props.activate3DMode && props.selectedVisualizationType === 'UMAP') {
-			UMAP2DGraph.value.updatePointColors(colors)
-		} else if (props.activate3DMode && props.selectedVisualizationType === 't-SNE') {
-			TSNE3DGraph.value.updatePointColors(colors)
-		} else if (!props.activate3DMode && props.selectedVisualizationType === 't-SNE') {
-			TSNE2DGraph.value.updatePointColors(colors)
-		}
+		activeGraph.value?.updatePointColors(colors)
 	},
 })
 </script>

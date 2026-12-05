@@ -40,7 +40,7 @@ const searchGene = async (event) => {
 }
 
 const searchGeneExpression = (event) => {
-	umami.track('gene-search', { gene: event.value, page: route.path })
+	// umami.track('gene-search', { gene: event.value, page: route.path })
 	emit('gene-selected', event.value)
 }
 

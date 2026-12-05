@@ -2,7 +2,7 @@ import Aura from '@primeuix/themes/aura'
 import tailwindcss from '@tailwindcss/vite'
 
 export default defineNuxtConfig({
-	devServer: { port: 3010 },
+	devServer: { port: Number(process.env.PORT) || 3002 },
 	devtools: { enabled: true },
 	css: ['@/assets/css/main.css'],
 	compatibilityDate: '2024-11-01',
@@ -16,10 +16,15 @@ export default defineNuxtConfig({
 	vite: { plugins: [tailwindcss()] },
 	build: { transpile: ['echarts', 'echarts-gl', 'zrender'] },
 	runtimeConfig: {
-		public: { API_BASE_URL: process.env.API_BASE_URL || 'http://10.10.6.80/fibrohub/api' },
+		public: {
+			API_BASE_URL:
+				process.env.NUXT_PUBLIC_API_BASE_URL ||
+				process.env.API_BASE_URL ||
+				'/fibroscape/api',
+		},
 	},
 	app: {
-		baseURL: process.env.ROUTER_BASE || '/fibroscape/',
+		baseURL: process.env.NUXT_APP_BASE_URL || process.env.ROUTER_BASE || '/fibroscape/',
 		head: {
 			title: 'FibroScape | National Institute of Biomedical Genomics',
 			meta: [],

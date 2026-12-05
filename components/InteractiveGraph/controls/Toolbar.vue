@@ -84,22 +84,22 @@ const visualizationTypes = ref(['UMAP', 't-SNE'])
 const colorMethods = ref(['Source', 'Cluster', 'Gene', 'Lineage'])
 
 const handleVisualizationChange = (value) => {
-	umami.track('plot-type', { plot: value, page: route.path })
+	// umami.track('plot-type', { plot: value, page: route.path })
 	emit('visualization-changed', value)
 }
 
 const handle3DMode = (value) => {
-	umami.track('3d-view', { mode: value, page: route.path })
+	// umami.track('3d-view', { mode: value, page: route.path })
 	emit('update:activate3DMode', value)
 }
 
 const handleColorOption = (value) => {
-	umami.track('color-by', { selected: value, page: route.path })
+	// umami.track('color-by', { selected: value, page: route.path })
 	emit('update:selectedColorOption', value)
 }
 
 const handleFilterOption = (value) => {
-	umami.track('filter-by', { selected: value, page: route.path })
+	// umami.track('filter-by', { selected: value, page: route.path })
 	emit('update:selectedFilterOption', value)
 }
 

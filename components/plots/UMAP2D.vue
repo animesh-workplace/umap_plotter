@@ -15,6 +15,7 @@ const props = defineProps({
 	colorBy: { type: String, default: '' },
 	colorScheme: { type: String, default: '#5470c6' },
 	scatterData: { type: Array, required: true, default: () => [] },
+	dataVersion: { type: Number, default: 0 },
 })
 
 const clusterNewNameMap = {
@@ -29,13 +30,22 @@ const clusterNewNameMap = {
 	'CAF-9': 'pCAF',
 }
 
-// Add a watcher to log the data when it changes
+// Refresh triggers. The row arrays are plain (non-reactive) and mutated in
+// place, so we watch the array reference (filters swap in a new array) and the
+// dataVersion counter (in-place expression writes) - never deep-watch ~100k
+// rows, which used to cost seconds per update.
 watch(
 	() => props.scatterData,
-	(newValue) => {
+	() => {
 		updateChart()
 	},
-	{ deep: true },
+)
+
+watch(
+	() => props.dataVersion,
+	() => {
+		updateChart()
+	},
 )
 
 watch(
@@ -46,8 +56,21 @@ watch(
 )
 
 const getExpressionRange = () => {
-	const values = props.scatterData.map((item) => item[5])
-	return [Math.min(...values), Math.ceil(Math.max(...values))]
+	// Loop instead of Math.min(...values): spreading 100k+ arguments can exceed
+	// the engine's call-stack limit.
+	const data = props.scatterData
+	let min = Infinity
+	let max = -Infinity
+	for (let i = 0; i < data.length; i++) {
+		const v = data[i][5]
+		if (v < min) min = v
+		if (v > max) max = v
+	}
+	if (!isFinite(min)) {
+		min = 0
+		max = 0
+	}
+	return [min, Math.ceil(max)]
 }
 
 const updateChart = () => {
@@ -95,7 +118,9 @@ const updateChart = () => {
 		const { visualMap, ...rest } = chartOption.value
 		chartOption.value = rest
 	}
-	chartOption.value.series[0].data = [...props.scatterData]
+	// Assign the array directly - rows are plain arrays and copying 100k of them
+	// here was pure overhead.
+	chartOption.value.series[0].data = props.scatterData
 }
 
 const chartOption = ref({
